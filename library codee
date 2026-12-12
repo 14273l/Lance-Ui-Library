@@ -1,6 +1,3 @@
-local env = getgenv()
-if env.LanceLibrary and not env.LanceLibrary.Unloaded then env.LanceLibrary:Exit() end
-env.LanceLibrary = (function()
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Http = game:GetService("HttpService")
@@ -8,6 +5,7 @@ local TextService = game:GetService("TextService")
 local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 local env = getgenv and getgenv() or _G
 
 local Library = {
@@ -22,6 +20,7 @@ local Library = {
         Accent = Color3.fromRGB(216, 123, 28),
     },
     FontSize = 12, _accent = {}, _nextFlag = 0, _tweens = {},
+    BlurEnabled = true, BlurSize = 12, SnowEnabled = true, SnowAmount = 90,
     Animation = {Slider = 0.12, Toggle = 0.16, Expand = 0.2, Open = 0.18, Drag = 0.065, Input = 0.12},
 }
 local Window, Page, Section = {}, {}, {}
@@ -246,6 +245,111 @@ local function publish(control, value, silent, ...)
     if not silent then callback(control.Callback, ...) end
 end
 
+local function snowBounds()
+    local size = Library.SnowFrame.AbsoluteSize
+    if size.X < 1 or size.Y < 1 then
+        local camera = workspace.CurrentCamera
+        size = camera and camera.ViewportSize or Vector2.new(1920, 1080)
+    end
+    return size
+end
+function Library:SetSnowAmount(amount)
+    assert(finiteNumber(amount), "Snow amount expects a finite number")
+    self.SnowAmount = math.clamp(math.floor(amount), 0, 300)
+    if not self.SnowFrame then return end
+    local bounds = snowBounds()
+    while #self._flakes < self.SnowAmount do
+        local pixels = math.random(1, 3)
+        table.insert(self._flakes, {
+            Frame = create("Frame", {Name = "Snowflake", Size = UDim2.fromOffset(pixels, pixels),
+                BackgroundColor3 = rgb(255, 255, 255), BackgroundTransparency = 1,
+                Active = false, Selectable = false}, self.SnowFrame),
+            X = math.random() * bounds.X, Y = math.random() * bounds.Y,
+            Speed = 15 + pixels * 15 + math.random() * 15,
+            Drift = math.random(-8, 8), Sway = 0.5 + math.random(),
+            Phase = math.random() * math.pi * 2, Opacity = 0.35 + math.random() * 0.55,
+        })
+    end
+    while #self._flakes > self.SnowAmount do table.remove(self._flakes).Frame:Destroy() end
+    self:_renderSnow(0)
+end
+function Library:_renderSnow(dt)
+    local alpha = self.SnowAlpha.Value
+    self.SnowFrame.Visible = alpha > 0.001
+    if not self.SnowFrame.Visible then return end
+    self._snowClock += dt
+    local bounds = snowBounds()
+    local previous = self._snowSize
+    for _, flake in ipairs(self._flakes) do
+        if previous and previous ~= bounds then
+            flake.X *= bounds.X / math.max(1, previous.X)
+            flake.Y *= bounds.Y / math.max(1, previous.Y)
+        end
+        flake.Y += flake.Speed * dt
+        flake.X += (flake.Drift + math.sin(self._snowClock * flake.Sway + flake.Phase) * 12) * dt
+        if flake.Y > bounds.Y + 4 then flake.Y, flake.X = -4, math.random() * bounds.X end
+        flake.X = (flake.X + 4) % (bounds.X + 8) - 4
+        flake.Frame.Position = UDim2.fromOffset(flake.X, flake.Y)
+        flake.Frame.BackgroundTransparency = 1 - flake.Opacity * alpha
+    end
+    self._snowSize = bounds
+end
+function Library:UpdateEffects(immediate)
+    if self.Unloaded or not self.Blur then return end
+    local open, displayOrder = false, nil
+    for _, window in ipairs(self.Windows) do
+        if window.Gui.Parent then
+            displayOrder = math.min(displayOrder or window.Gui.DisplayOrder, window.Gui.DisplayOrder)
+            if window.Open and window.Gui.Enabled then open = true end
+        end
+    end
+    self.SnowHolder.DisplayOrder = (displayOrder or 100) - 1
+    local blurSize = open and self.BlurEnabled and self.BlurSize or 0
+    if blurSize > 0 then self.Blur.Enabled = true end
+    animate(self.Blur, {Size = blurSize}, self.Animation.Open, immediate, function()
+        self.Blur.Enabled = blurSize > 0
+    end)
+    animate(self.SnowAlpha, {Value = open and self.SnowEnabled and 1 or 0}, self.Animation.Open, immediate)
+    self:_renderSnow(0)
+end
+function Library:SetBlur(enabled, size, immediate)
+    assert(type(enabled) == "boolean", "Blur expects a boolean")
+    if size ~= nil then
+        assert(finiteNumber(size), "Blur size expects a finite number")
+        self.BlurSize = math.clamp(size, 0, 56)
+    end
+    self.BlurEnabled = enabled
+    self:UpdateEffects(immediate)
+end
+function Library:SetSnow(enabled, amount, immediate)
+    assert(type(enabled) == "boolean", "Snow expects a boolean")
+    if amount ~= nil then self:SetSnowAmount(amount) end
+    self.SnowEnabled = enabled
+    self:UpdateEffects(immediate)
+end
+function Library:_initEffects(window)
+    if not self.Blur then
+        self.Blur = create("BlurEffect", {Name = "LanceUI_Blur", Size = 0, Enabled = false}, Lighting)
+        self.SnowHolder = create("ScreenGui", {Name = "LanceUI_Snow", ScreenInsets = Enum.ScreenInsets.None,
+            ResetOnSpawn = false, DisplayOrder = window.Gui.DisplayOrder - 1,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, window.Gui.Parent)
+        self.SnowFrame = frame(self.SnowHolder, "Snow")
+        self.SnowFrame.Active, self.SnowFrame.Selectable = false, false
+        self.SnowAlpha = create("NumberValue", {Name = "SnowAlpha", Value = 0}, self.SnowHolder)
+        self._flakes, self._snowClock = {}, 0
+        self:SetSnowAmount(self.SnowAmount)
+        self:Connect(RunService.RenderStepped, function(dt) self:_renderSnow(dt) end)
+    end
+    self:Connect(window.Gui:GetPropertyChangedSignal("Enabled"), function() self:UpdateEffects() end)
+    self:Connect(window.Gui:GetPropertyChangedSignal("DisplayOrder"), function() self:UpdateEffects(true) end)
+    self:Connect(window.Gui.Destroying, function()
+        if self.Unloaded then return end
+        window.Open = false
+        self:UpdateEffects(true)
+    end)
+    self:UpdateEffects()
+end
+
 function Window:_closePopup()
     if self.Popup then
         local old = self.Popup
@@ -366,10 +470,12 @@ function Library:Window(opts)
     end)
     Library:Connect(self.Frame:GetPropertyChangedSignal("AbsolutePosition"), function() self:_closePopup() end)
     table.insert(Library.Windows, self)
+    Library:_initEffects(self)
     return self
 end
 function Window:SetOpen(value, immediate)
     self.Open = value
+    Library:UpdateEffects(immediate)
     self._openSerial = (self._openSerial or 0) + 1
     local serial = self._openSerial
     self.Frame.Visible = true
@@ -1406,6 +1512,16 @@ function Window:InitWindow()
     appearance:Label({Name = "Right click: mode"})
     appearance:Button({Name = "Center window", Callback = function() self:Center() end})
     appearance:Button({Name = "Unload", Callback = function() Library:Exit() end})
+    appearance:Toggle({Name = "Background blur", Flag = "lance_blur", Default = Library.BlurEnabled,
+        Callback = function(value) Library:SetBlur(value) end})
+    appearance:Slider({Name = "Blur strength", Flag = "lance_blur_size", Min = 0, Max = 56,
+        Default = Library.BlurSize, Step = 1,
+        Callback = function(value) Library:SetBlur(Library.BlurEnabled, value) end})
+    appearance:Toggle({Name = "Snow", Flag = "lance_snow", Default = Library.SnowEnabled,
+        Callback = function(value) Library:SetSnow(value) end})
+    appearance:Slider({Name = "Snow amount", Flag = "lance_snow_amount", Min = 0, Max = 300,
+        Default = Library.SnowAmount, Step = 1,
+        Callback = function(value) Library:SetSnowAmount(value) end})
     local configs = settings:Section({Name = "Configs", Side = 2})
     local row = orderedRow(configs, "ConfigList_Row", 108)
     local scroll = create("ScrollingFrame", {Name = "ConfigList", BackgroundColor3 = Library.Theme.Background,
@@ -1576,6 +1692,10 @@ function Library:Exit()
     table.clear(self._tweens)
     for _, window in ipairs(self.Windows) do window:_closePopup(); window.Gui:Destroy() end
     for _, connection in ipairs(self.Connections) do connection:Disconnect() end
+    if self.Blur then self.Blur:Destroy(); self.Blur = nil end
+    if self.SnowHolder then self.SnowHolder:Destroy(); self.SnowHolder = nil end
+    if self._flakes then table.clear(self._flakes) end
+    self.SnowFrame, self.SnowAlpha, self._snowSize = nil, nil, nil
     table.clear(self.Connections)
     table.clear(self.Windows)
     table.clear(self._accent)
@@ -1588,5 +1708,3 @@ Library.Unload = Library.Exit
 Window.Destroy = function() Library:Exit() end
 Library.Page, Library.Section = Window.Page, Page.Section
 return Library
-
-end)()
