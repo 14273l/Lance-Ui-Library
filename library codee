@@ -1,3 +1,9 @@
+local env = getgenv()
+if env.LanceLibrary and not env.LanceLibrary.Unloaded then env.LanceLibrary:Exit() end
+env.LanceLibrary = (function()
+-- Lance UI. API compatible with the public secrethaxx control syntax.
+-- Ubuntu slots -> Pixel Operator Bold; Zekton slots -> ProggyClean.
+-- UI only: callbacks are supplied by the caller.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Http = game:GetService("HttpService")
@@ -24,6 +30,9 @@ local Library = {
 local Window, Page, Section = {}, {}, {}
 Window.__index, Page.__index, Section.__index = Window, Page, Section
 local rgb = Color3.fromRGB
+local function finiteNumber(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
 
 local function create(class, props, parent)
     local object = Instance.new(class)
@@ -38,24 +47,13 @@ local function create(class, props, parent)
 end
 
 function Library:Connect(signal, callback)
-    local connection = signal:Connect(function(...)
-        local ok, err = xpcall(callback, debug.traceback, ...)
-        if not ok then
-            table.insert(self.Errors, tostring(err))
-            warn("[LanceUI] " .. tostring(err))
-        end
-    end)
+    local connection = signal:Connect(callback)
     table.insert(self.Connections, connection)
     return connection
 end
 
 local function callback(fn, ...)
-    if not fn then return end
-    local ok, err = xpcall(fn, debug.traceback, ...)
-    if not ok then
-        table.insert(Library.Errors, tostring(err))
-        warn("[LanceUI callback] " .. tostring(err))
-    end
+    if fn then return fn(...) end
 end
 
 local function animate(object, goals, duration, immediate, finished)
@@ -79,8 +77,8 @@ end
 local function folder(path)
     if type(env.makefolder) ~= "function" then return false end
     if type(env.isfolder) == "function" and env.isfolder(path) then return true end
-    local ok = pcall(env.makefolder, path)
-    return ok
+    env.makefolder(path)
+    return true
 end
 folder(Library.Directory)
 folder(Library.Directory .. "/assets")
@@ -90,22 +88,18 @@ Library.Persistent = type(env.writefile) == "function" and type(env.readfile) ==
 
 local function loadFont(name, url, weight, fallback)
     if not Library.Persistent or type(env.getcustomasset) ~= "function" then return fallback end
-    local ok, result = pcall(function()
-        local ttf = Library.Directory .. "/assets/" .. name .. ".ttf"
-        local family = Library.Directory .. "/assets/" .. name .. ".font.json"
-        if not env.isfile(ttf) then
-            local bytes = game:HttpGet(url)
-            assert(#bytes > 1000 and bytes:sub(1, 1) ~= "<", "Invalid font download")
-            env.writefile(ttf, bytes)
-        end
-        env.writefile(family, Http:JSONEncode({name = name, faces = {{
-            name = weight == 700 and "Bold" or "Regular", weight = weight,
-            style = "normal", assetId = env.getcustomasset(ttf),
-        }}}))
-        return Font.new(env.getcustomasset(family), weight == 700 and Enum.FontWeight.Bold or Enum.FontWeight.Regular)
-    end)
-    if not ok then warn("[LanceUI font] " .. tostring(result)) end
-    return ok and result or fallback
+    local ttf = Library.Directory .. "/assets/" .. name .. ".ttf"
+    local family = Library.Directory .. "/assets/" .. name .. ".font.json"
+    if not env.isfile(ttf) then
+        local bytes = game:HttpGet(url)
+        assert(#bytes > 1000 and bytes:sub(1, 1) ~= "<", "Invalid font download")
+        env.writefile(ttf, bytes)
+    end
+    env.writefile(family, Http:JSONEncode({name = name, faces = {{
+        name = weight == 700 and "Bold" or "Regular", weight = weight,
+        style = "normal", assetId = env.getcustomasset(ttf),
+    }}}))
+    return Font.new(env.getcustomasset(family), weight == 700 and Enum.FontWeight.Bold or Enum.FontWeight.Regular)
 end
 Library.Font = loadFont("ProggyClean",
     "https://raw.githubusercontent.com/bluescan/proggyfonts/master/ProggyOriginal/ProggyClean.ttf", 400,
@@ -167,9 +161,9 @@ end
 local function measure(value, font, size)
     local params = Instance.new("GetTextBoundsParams")
     params.Text, params.Font, params.Size, params.Width = tostring(value), font or Library.Font, size or 12, 10000
-    local ok, bounds = pcall(TextService.GetTextBoundsAsync, TextService, params)
+    local bounds = TextService:GetTextBoundsAsync(params)
     params:Destroy()
-    return ok and math.ceil(bounds.X) or #tostring(value) * 7
+    return math.ceil(bounds.X)
 end
 local function button(parent, name, value, size, position)
     local object = text(parent, name, value, size, position, true, "TextButton")
@@ -629,7 +623,7 @@ function Section:Slider(opts)
     hit.ZIndex, minus.ZIndex, plus.ZIndex = 2, 3, 3
     control.Fill, control.ValueLabel = fill, valueLabel
     function control:Set(value, silent)
-        assert(type(value) == "number" and value == value and math.abs(value) < math.huge, "Slider expects a finite number")
+        assert(finiteNumber(value), "Slider expects a finite number")
         value = math.clamp(minimum + math.round((value - minimum) / step) * step, minimum, maximum)
         value = math.round(value * 1e6) / 1e6
         animate(fill, {Size = UDim2.fromScale((value - minimum) / (maximum - minimum), 1)}, Library.Animation.Slider, silent)
@@ -651,7 +645,7 @@ function Section:Textbox(opts)
     opts = opts or {}
     local named = opts.Name and opts.Name ~= ""
     local row = orderedRow(self, "Textbox_Frame", named and 28 or 14)
-    local control = decorate({Callback = opts.Callback, Kind = "Textbox"}, row)
+    local control = decorate({Callback = opts.Callback, Kind = "Textbox", Numeric = opts.Numeric}, row)
     if named then control.Label = text(row, "TextboxTitle", opts.Name, UDim2.new(1, 0, 0, 10)) end
     local box = inputBox(row, "Textbox_Input", opts.Placeholder, UDim2.new(1, 0, 0, 14), UDim2.fromOffset(0, named and 14 or 0))
     control.Box = box
@@ -748,7 +742,13 @@ function Section:Dropdown(opts)
     return control
 end
 
+local function validColor(value)
+    if typeof(value) == "Color3" then return finiteNumber(value.R) and finiteNumber(value.G) and finiteNumber(value.B) end
+    if type(value) == "string" then return value:gsub("#", ""):match("^%x%x%x%x%x%x$") ~= nil end
+    return type(value) == "table" and finiteNumber(value[1]) and finiteNumber(value[2]) and finiteNumber(value[3])
+end
 local function parseColor(value)
+    assert(validColor(value), "Expected Color3, #RRGGBB or {R, G, B}")
     if typeof(value) == "Color3" then return value end
     if type(value) == "string" then
         local hex = value:gsub("#", "")
@@ -779,7 +779,7 @@ function Section._attachColor(self, opts)
     function control:Set(value, alpha, silent)
         if type(value) == "table" and value.Color then alpha, value = value.Alpha, value.Color end
         local color = parseColor(value)
-        assert(alpha == nil or type(alpha) == "number", "Alpha expects a number")
+        assert(alpha == nil or finiteNumber(alpha), "Alpha expects a finite number")
         local previousColor = self.Color
         self.Color, self.Alpha, self.HexValue = color, math.clamp(alpha or self.Alpha or 0, 0, 1), color:ToHex():upper()
         local h, s, v = color:ToHSV()
@@ -866,8 +866,8 @@ function Section._attachColor(self, opts)
         drag(alphaHit, function(p) self:Set(self.Color, math.clamp((p.X - alpha.AbsolutePosition.X) / alpha.AbsoluteSize.X, 0, 1)) end)
         -- Popup connections die with their instances; do not retain them in the library.
         hex.FocusLost:Connect(function()
-            local ok = pcall(function() self:Set(hex.Text, self.Alpha) end)
-            if not ok then hex.Text = "#" .. self.HexValue end
+            if validColor(hex.Text) then self:Set(hex.Text, self.Alpha)
+            else hex.Text = "#" .. self.HexValue end
         end)
         rgbBox.FocusLost:Connect(function()
             local r, g, b = rgbBox.Text:match("^%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*$")
@@ -881,7 +881,7 @@ function Section._attachColor(self, opts)
         end)
         copy.Activated:Connect(function()
             Library.ClipboardColor = {Color = self.Color, Alpha = self.Alpha}
-            if type(env.setclipboard) == "function" then pcall(env.setclipboard, "#" .. self.HexValue) end
+            if type(env.setclipboard) == "function" then env.setclipboard("#" .. self.HexValue) end
             copy.Text = "Copied"
         end)
         paste.Activated:Connect(function()
@@ -900,16 +900,27 @@ function Section:Colorpicker(opts)
 end
 Section.ColorPicker = Section.Colorpicker
 
-local function parseKey(key)
-    if typeof(key) == "EnumItem" then return key end
+local function findKey(key)
+    if typeof(key) == "EnumItem" then
+        if key.EnumType == Enum.KeyCode or key.EnumType == Enum.UserInputType then return key end
+        return nil
+    end
     if key == nil or key == "None" or key == "" then return "None" end
     if type(key) == "string" then
-        local group, name = key:match("Enum%.(%w+)%.(%w+)")
-        if group == "KeyCode" then return Enum.KeyCode[name] end
-        if group == "UserInputType" then return Enum.UserInputType[name] end
-        return Enum.KeyCode[key]
+        local group, name = key:match("^Enum%.(%w+)%.(%w+)$")
+        local enum = (not group or group == "KeyCode") and Enum.KeyCode or (group == "UserInputType" and Enum.UserInputType)
+        if enum then
+            for _, item in ipairs(enum:GetEnumItems()) do
+                if item.Name == (name or key) then return item end
+            end
+        end
     end
-    error("Invalid keybind")
+    return nil
+end
+local function parseKey(key)
+    local result = findKey(key)
+    assert(result, "Invalid keybind")
+    return result
 end
 function Section._attachKey(self, opts)
     opts = opts or {}
@@ -996,12 +1007,12 @@ function Section:Viewport(opts)
         self:_fitCamera()
     end
     function control:SetModel(model)
+        if typeof(model) ~= "Instance" or not model:IsA("Model") then return false end
         if not model:FindFirstChildWhichIsA("BasePart", true) then return false end
         local archivable = model.Archivable
         model.Archivable = true
-        local ok, clone = pcall(model.Clone, model)
+        local clone = model:Clone()
         model.Archivable = archivable
-        if not ok then error(clone) end
         if not clone then return false end
         for _, item in ipairs(clone:GetDescendants()) do
             if item:IsA("LuaSourceContainer") or item:IsA("Tool") or item:IsA("LayerCollector") then item:Destroy()
@@ -1262,34 +1273,45 @@ function Library:GetConfig()
     end
     return Http:JSONEncode(result)
 end
+local function configValueError(control, value)
+    if control.Kind == "Toggle" then
+        if type(value) ~= "boolean" then return "Toggle expects a boolean" end
+    elseif control.Kind == "Slider" then
+        if not finiteNumber(value) then return "Slider expects a finite number" end
+    elseif control.Kind == "Colorpicker" then
+        if type(value) ~= "table" or not validColor(value.Color) then return "Invalid color config" end
+        if value.Alpha ~= nil and not finiteNumber(value.Alpha) then return "Alpha expects a finite number" end
+    elseif control.Kind == "Keybind" then
+        local key, mode = value, control.Mode
+        if type(value) == "table" then key, mode = value.Key, value.Mode or mode end
+        if not findKey(key) then return "Invalid keybind" end
+        if mode ~= "Hold" and mode ~= "Toggle" and mode ~= "Always" then return "Invalid keybind mode" end
+    elseif control.Kind == "Dropdown" and control.Multi then
+        if type(value) ~= "table" then return "Multi dropdown expects a list" end
+    elseif control.Kind == "Textbox" and control.Numeric then
+        if tostring(value) ~= "" and tonumber(tostring(value)) == nil then return "Control rejected config value" end
+    end
+end
 function Library:LoadConfig(config)
-    local ok, decoded = pcall(function() return type(config) == "string" and Http:JSONDecode(config) or config end)
-    if not ok or type(decoded) ~= "table" then return false, "Invalid config JSON" end
-    -- Set silently, roll back rejected data, then dispatch callbacks for the committed values.
-    local snapshot, changed = {}, {}
+    local decoded = type(config) == "string" and Http:JSONDecode(config) or config
+    if type(decoded) ~= "table" then return false, "Config must be a table or JSON object" end
+    -- Validate every value before changing controls, then commit silently and dispatch callbacks.
+    local changed = {}
     for flag, value in pairs(decoded) do
         local control = self.Controls[flag]
         if control and not control.IgnoreConfig then
             if type(value) == "table" and value.__type == "Nil" then value = nil end
-            snapshot[flag] = {Value = control.Value}
-            local success, err = pcall(function()
-                if control.Kind == "Colorpicker" then
-                    assert(type(value) == "table" and value.Color, "Invalid color config")
-                    control:Set(value.Color, value.Alpha, true)
-                else assert(control:Set(value, true) ~= false, "Control rejected config value") end
-            end)
-            table.insert(changed, flag)
-            if not success then
-                for _, key in ipairs(changed) do
-                    local old, c = snapshot[key].Value, self.Controls[key]
-                    if c.Kind == "Colorpicker" then c:Set(old.Color, old.Alpha, true) else c:Set(old, true) end
-                end
-                return false, flag .. ": " .. tostring(err)
-            end
+            local err = configValueError(control, value)
+            if err then return false, flag .. ": " .. err end
+            table.insert(changed, {Control = control, Value = value})
         end
     end
-    for _, flag in ipairs(changed) do
-        local c = self.Controls[flag]
+    for _, entry in ipairs(changed) do
+        local c, value = entry.Control, entry.Value
+        if c.Kind == "Colorpicker" then c:Set(value.Color, value.Alpha, true) else c:Set(value, true) end
+    end
+    for _, entry in ipairs(changed) do
+        local c = entry.Control
         if c.Kind == "Colorpicker" then callback(c.Callback, c.Color, c.Alpha)
         elseif c.Kind ~= "Keybind" then callback(c.Callback, c.Value)
         elseif c.Mode == "Always" then c:Press(true) end
@@ -1298,19 +1320,19 @@ function Library:LoadConfig(config)
 end
 local function configName(name)
     name = tostring(name or ""):match("^%s*(.-)%s*$")
-    assert(#name > 0 and #name <= 48 and name:match("^[%w _%-]+$"), "Use 1-48 letters, numbers, spaces, _ or -")
+    if #name == 0 or #name > 48 or not name:match("^[%w _%-]+$") then
+        return nil, "Use 1-48 letters, numbers, spaces, _ or -"
+    end
     return name
 end
 function Library:ListConfigs(configFolder)
     configFolder = configFolder or "LanceUI/configs"
     local names = {}
     if self.Persistent then
-        local ok, files = pcall(env.listfiles, configFolder)
-        if ok then
-            for _, path in ipairs(files) do
-                local name = path:gsub("\\", "/"):match("([^/]+)%.json$")
-                if name then table.insert(names, name) end
-            end
+        folder(configFolder)
+        for _, path in ipairs(env.listfiles(configFolder)) do
+            local name = path:gsub("\\", "/"):match("([^/]+)%.json$")
+            if name then table.insert(names, name) end
         end
     else for name in pairs(self.MemoryConfigs) do table.insert(names, name) end end
     table.sort(names, function(a, b) return a:lower() < b:lower() end)
@@ -1322,37 +1344,47 @@ function Library:GetConfigsList(element)
     return names
 end
 function Library:SaveConfig(name, configFolder, overwrite)
-    return pcall(function()
-        name = configName(name)
-        local path = (configFolder or "LanceUI/configs") .. "/" .. name .. ".json"
-        local data = self:GetConfig()
-        if self.Persistent then
-            assert(overwrite ~= false or not env.isfile(path), "Config already exists")
-            env.writefile(path, data)
-        else
-            assert(overwrite ~= false or self.MemoryConfigs[name] == nil, "Config already exists")
-            self.MemoryConfigs[name] = data
-        end
-        return name
-    end)
+    local validName, err = configName(name)
+    if not validName then return false, err end
+    name = validName
+    configFolder = configFolder or "LanceUI/configs"
+    local path = configFolder .. "/" .. name .. ".json"
+    if self.Persistent then
+        folder(configFolder)
+        if overwrite == false and env.isfile(path) then return false, "Config already exists" end
+        env.writefile(path, self:GetConfig())
+    else
+        if overwrite == false and self.MemoryConfigs[name] ~= nil then return false, "Config already exists" end
+        self.MemoryConfigs[name] = self:GetConfig()
+    end
+    return true, name
 end
 function Library:ReadConfig(name, configFolder)
-    local ok, result = pcall(function()
-        name = configName(name)
-        if self.Persistent then return env.readfile((configFolder or "LanceUI/configs") .. "/" .. name .. ".json") end
-        return assert(self.MemoryConfigs[name], "Config not found")
-    end)
-    if not ok then return false, result end
-    return self:LoadConfig(result)
+    local validName, err = configName(name)
+    if not validName then return false, err end
+    name = validName
+    local data
+    if self.Persistent then
+        local path = (configFolder or "LanceUI/configs") .. "/" .. name .. ".json"
+        if not env.isfile(path) then return false, "Config not found" end
+        data = env.readfile(path)
+    else
+        data = self.MemoryConfigs[name]
+        if not data then return false, "Config not found" end
+    end
+    return self:LoadConfig(data)
 end
 function Library:DeleteConfig(name, configFolder)
-    return pcall(function()
-        name = configName(name)
-        if self.Persistent then
-            assert(type(env.delfile) == "function", "File deletion is unavailable")
-            env.delfile((configFolder or "LanceUI/configs") .. "/" .. name .. ".json")
-        else self.MemoryConfigs[name] = nil end
-    end)
+    local validName, err = configName(name)
+    if not validName then return false, err end
+    name = validName
+    if self.Persistent then
+        if type(env.delfile) ~= "function" then return false, "File deletion is unavailable" end
+        local path = (configFolder or "LanceUI/configs") .. "/" .. name .. ".json"
+        if not env.isfile(path) then return false, "Config not found" end
+        env.delfile(path)
+    else self.MemoryConfigs[name] = nil end
+    return true
 end
 
 function Window:InitWindow()
@@ -1450,21 +1482,21 @@ function Window:InitWindow()
     end})
     autoloadLabel = configs:Label({Name = "Autoload: none"})
     function self:SetAutoload(name)
-        local ok, result = pcall(function()
-            if name then
-                name = configName(name)
-                assert(table.find(Library:ListConfigs(self.ConfigFolder), name), "Select an existing config")
-            end
-            if Library.Persistent then env.writefile(self.AutoloadPath, name or "") end
-            self.AutoloadName = name
-            autoloadLabel:SetText("Autoload: " .. (name or "none"))
-        end)
-        return ok, result
+        if name then
+            local validName, err = configName(name)
+            if not validName then return false, err end
+            name = validName
+            if not table.find(Library:ListConfigs(self.ConfigFolder), name) then return false, "Select an existing config" end
+        end
+        if Library.Persistent then env.writefile(self.AutoloadPath, name or "") end
+        self.AutoloadName = name
+        autoloadLabel:SetText("Autoload: " .. (name or "none"))
+        return true
     end
     self:RefreshConfigs()
     if Library.Persistent and env.isfile(self.AutoloadPath) then
-        local ok, name = pcall(env.readfile, self.AutoloadPath)
-        if ok and name ~= "" then
+        local name = env.readfile(self.AutoloadPath)
+        if name ~= "" then
             local success, err = Library:ReadConfig(name, self.ConfigFolder)
             if success then self.AutoloadName = name; autoloadLabel:SetText("Autoload: " .. name)
             else status(false, "Autoload: " .. tostring(err)) end
@@ -1559,3 +1591,5 @@ Library.Unload = Library.Exit
 Window.Destroy = function() Library:Exit() end
 Library.Page, Library.Section = Window.Page, Page.Section
 return Library
+
+end)()
