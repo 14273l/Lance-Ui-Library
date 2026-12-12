@@ -1,0 +1,69 @@
+local env = getgenv()
+local localPath = "LanceUI/Library.lua"
+local libraryUrl = "https://raw.githubusercontent.com/14273l/Lance-Ui-Library/refs/heads/main/library%20code"
+local source
+if type(env.isfile) == "function" and type(env.readfile) == "function" and env.isfile(localPath) then
+    source = env.readfile(localPath)
+else source = game:HttpGet(libraryUrl) end
+local Library = assert(loadstring(source, "LanceUI/Library.lua"))()
+if env.LanceLibrary and not env.LanceLibrary.Unloaded then env.LanceLibrary:Exit() end
+env.LanceLibrary = Library
+
+-- Demo controls
+Library.BlurEnabled, Library.BlurSize = true, 12
+Library.SnowEnabled, Library.SnowAmount = true, 90
+local Window = Library:Window({Name = "Lance"})
+local Combat = Window:Page({Name = "Combat"})
+local Visuals = Window:Page({Name = "Visuals"})
+local Misc = Window:Page({Name = "Misc"})
+
+local Main = Combat:Section({Name = "Aimbot", Side = 1})
+local Enabled = Main:Toggle({Name = "Toggle Button", Flag = "enabled", Default = true})
+local Color = Enabled:Colorpicker({Name = "Highlight color", Flag = "highlight_color", Default = Color3.fromRGB(216, 123, 28)})
+local Disabled = Main:Toggle({Name = "Toggle Button", Flag = "secondary", Default = false})
+local Bind = Disabled:Keybind({Name = "Activation", Flag = "activation_key", Default = Enum.UserInputType.MouseButton2, Mode = "Hold"})
+local Slider = Main:Slider({Name = "Slider", Flag = "radius", Min = 0, Max = 100, Default = 50, Decimals = 1, Suffix = "px"})
+Main:Button({Name = "Click Me", Callback = function() Library:Notification({Name = "Button callback works"}) end})
+Main:MultiButton({
+    {Name = "Click Me", Callback = function() Library:Notification({Name = "Left button"}) end},
+    {Name = "Click Me", Callback = function() Library:Notification({Name = "Right button"}) end},
+})
+local Dropdown = Main:Dropdown({Flag = "target", Items = {"Head", "Torso", "Closest"}, Default = "Head"})
+
+local Other = Combat:Section({Name = "Aimbot", Side = 1})
+local Extra = Other:Toggle({Name = "Toggle Button", Flag = "extra", Default = true})
+Extra:Colorpicker({Flag = "extra_color", Default = Color3.fromRGB(0, 201, 180)})
+Other:Toggle({Name = "Toggle Button", Flag = "extra_secondary"})
+Other:Slider({Name = "Slider", Flag = "strength", Min = 0, Max = 100, Default = 50, Decimals = 1, Suffix = "px"})
+Other:Button({Name = "Click Me"})
+Other:MultiButton({{Name = "Click Me"}, {Name = "Click Me"}})
+Other:Dropdown({Flag = "mode", Items = {"Default", "Smooth", "Instant"}, Default = "Default"})
+
+local PreviewSection = Combat:Section({Name = "Esp PreView", Side = 2})
+local Preview = PreviewSection:Viewport({Height = 184, Detachable = true})
+local PreviewSpin = PreviewSection:Toggle({Name = "Spin", Flag = "preview_spin", Default = false,
+    Callback = function(value) Preview:SetSpin(value) end})
+local Right = Combat:Section({Name = "Aimbot", Side = 2})
+local ShowBox = Right:Toggle({Name = "Toggle Button", Flag = "preview_box", Default = true,
+    Callback = function(value) Preview.Viewport.Visible = value end})
+ShowBox:Colorpicker({Flag = "preview_color", Default = Color3.fromRGB(255, 255, 255),
+    Callback = function(color, alpha) Preview:SetColor(color, alpha) end})
+
+local Appearance = Visuals:Section({Name = "Appearance", Side = 1})
+local Effects = Visuals:Section({Name = "Effects", Side = 2})
+local Labels = Appearance:Toggle({Name = "Labels", Flag = "labels", Default = true})
+Labels:Colorpicker({Flag = "label_color", Default = Color3.fromRGB(255, 255, 255)})
+Labels:Colorpicker({Flag = "label_secondary", Default = Color3.fromRGB(186, 54, 184)})
+local Advanced = Labels:Settings()
+Advanced:Slider({Name = "Opacity", Flag = "label_opacity", Min = 0, Max = 1, Default = 1, Decimals = 0.01})
+Effects:Dropdown({Name = "Effects", Flag = "effects", Multi = true,
+    Items = {"Outline", "Glow", "Shadow", "Fill"}, Default = {"Outline"}})
+local Fields = Misc:Section({Name = "Inputs", Side = 1})
+local Textbox = Fields:Textbox({Name = "Text", Flag = "text", Placeholder = "Enter anything", Default = "", Finished = false})
+Fields:Textbox({Name = "Number", Flag = "number", Numeric = true, Placeholder = "Enter a number"})
+
+Window:InitWindow()
+env.LanceDemo = {Library = Library, Window = Window, Enabled = Enabled, Color = Color,
+    Bind = Bind, Slider = Slider, Dropdown = Dropdown, Textbox = Textbox, Preview = Preview, PreviewSpin = PreviewSpin,
+    AppearanceToggle = Labels, Advanced = Advanced}
+print("[LanceUI] Loaded. RightShift toggles the menu. Settings contains configs.")
