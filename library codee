@@ -1,9 +1,6 @@
 local env = getgenv()
 if env.LanceLibrary and not env.LanceLibrary.Unloaded then env.LanceLibrary:Exit() end
 env.LanceLibrary = (function()
--- Lance UI. API compatible with the public secrethaxx control syntax.
--- Ubuntu slots -> Pixel Operator Bold; Zekton slots -> ProggyClean.
--- UI only: callbacks are supplied by the caller.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Http = game:GetService("HttpService")
