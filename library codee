@@ -19,7 +19,7 @@ local Library = {
         Text = Color3.fromRGB(255, 255, 255),
         Accent = Color3.fromRGB(216, 123, 28),
     },
-    FontSize = 12, _accent = {}, _nextFlag = 0, _tweens = {},
+    FontSize = 12, _accent = {}, _nextFlag = 0, _tweens = {}, _fadeTweens = {},
     BlurEnabled = true, BlurSize = 12, SnowEnabled = true, SnowAmount = 90,
     Animation = {Slider = 0.12, Toggle = 0.16, Expand = 0.2, Open = 0.18, Drag = 0.065, Input = 0.12},
 }
@@ -52,18 +52,19 @@ local function callback(fn, ...)
     if fn then return fn(...) end
 end
 
-local function animate(object, goals, duration, immediate, finished)
-    local previous = Library._tweens[object]
-    if previous then previous:Cancel(); Library._tweens[object] = nil end
+local function animate(object, goals, duration, immediate, finished, registry)
+    registry = registry or Library._tweens
+    local previous = registry[object]
+    if previous then previous:Cancel(); registry[object] = nil end
     if immediate then
         for property, value in pairs(goals) do object[property] = value end
         if finished then finished() end
         return
     end
     local tween = TweenService:Create(object, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goals)
-    Library._tweens[object] = tween
+    registry[object] = tween
     tween.Completed:Once(function(state)
-        if Library._tweens[object] == tween then Library._tweens[object] = nil end
+        if registry[object] == tween then registry[object] = nil end
         if state == Enum.PlaybackState.Completed and not Library.Unloaded and finished then finished() end
         tween:Destroy()
     end)
@@ -119,9 +120,19 @@ local function text(parent, name, value, size, position, bold, class)
     }, parent)
 end
 local function stroke(parent, offset, color)
-    return create("UIStroke", {ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    local index = 1
+    for _, child in ipairs(parent:GetChildren()) do
+        if child:IsA("UIStroke") then index = math.max(index, child.ZIndex + 1) end
+    end
+    local outline = create("UIStroke", {ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         BorderOffset = UDim.new(0, offset or 0), Color = color or Library.Theme.Inline,
-        LineJoinMode = Enum.LineJoinMode.Miter, Thickness = 1}, parent)
+        BorderStrokePosition = Enum.BorderStrokePosition.Outer,
+        StrokeSizingMode = Enum.StrokeSizingMode.FixedSize,
+        LineJoinMode = Enum.LineJoinMode.Miter, Thickness = 1,
+        Transparency = 0, Enabled = true, ZIndex = index}, parent)
+    -- A menu fade must never become the border's resting opacity.
+    outline:SetAttribute("RestTransparency", 0)
+    return outline
 end
 local function border(parent)
     stroke(parent)
@@ -507,10 +518,15 @@ function Window:SetOpen(value, immediate)
                 self._fadeBase[object] = base
             end
             if object.Name == "ToggleFill" then base.BackgroundTransparency = object:GetAttribute("RestTransparency") or 0 end
+            if object:IsA("UIStroke") then
+                local rest = object:GetAttribute("RestTransparency")
+                if rest ~= nil then base.Transparency = rest end
+            end
             if object:IsA("ViewportFrame") then base.ImageTransparency = object:GetAttribute("RestImageTransparency") or base.ImageTransparency end
             local goals = {}
             for property, original in pairs(base) do goals[property] = value and original or 1 end
-            animate(object, goals, Library.Animation.Open, immediate)
+            -- Focus/hover color tweens must not cancel the visibility fade.
+            animate(object, goals, Library.Animation.Open, immediate, nil, Library._fadeTweens)
         end
     end
     animate(self.Scale, {Scale = value and 1 or 0.97}, Library.Animation.Open, immediate, function()
@@ -1690,6 +1706,8 @@ function Library:Exit()
     self.Unloaded = true
     for _, tween in pairs(self._tweens) do tween:Cancel() end
     table.clear(self._tweens)
+    for _, tween in pairs(self._fadeTweens) do tween:Cancel() end
+    table.clear(self._fadeTweens)
     for _, window in ipairs(self.Windows) do window:_closePopup(); window.Gui:Destroy() end
     for _, connection in ipairs(self.Connections) do connection:Disconnect() end
     if self.Blur then self.Blur:Destroy(); self.Blur = nil end
