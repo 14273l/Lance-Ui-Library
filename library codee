@@ -111,13 +111,16 @@ local function frame(parent, name, size, position, color)
         BackgroundTransparency = color and 0 or 1}, parent)
 end
 local function text(parent, name, value, size, position, bold, class)
-    return create(class or "TextLabel", {
+    local object = create(class or "TextLabel", {
         Name = name, Text = value or "", Size = size or UDim2.fromScale(1, 1),
         Position = position or UDim2.new(), BackgroundTransparency = 1,
         FontFace = bold and Library.BoldFont or Library.Font,
-        TextSize = 12, TextColor3 = Library.Theme.Text, TextStrokeTransparency = 0,
+        TextSize = 12, TextColor3 = Library.Theme.Text, TextTransparency = 0, TextStrokeTransparency = 0,
         TextStrokeColor3 = rgb(0, 0, 0), TextXAlignment = Enum.TextXAlignment.Left,
     }, parent)
+    object:SetAttribute("RestTextTransparency", 0)
+    object:SetAttribute("RestTextStrokeTransparency", 0)
+    return object
 end
 local function stroke(parent, offset, color)
     local index = 1
@@ -398,7 +401,9 @@ function Library:Window(opts)
         opts.Position or UDim2.new(0.31763, 0, 0.208, 0), Library.Theme.Background)
     border(self.Frame)
     self.Scale = create("UIScale", {Scale = 1}, self.Frame)
-    self._fadeBase = setmetatable({}, {__mode = "k"})
+    -- Keep instance references until Destroying; weak userdata keys can disappear
+    -- while their Roblox controls are still alive and faded out.
+    self._fadeBase = {}
     self.Title = frame(self.Frame, "Title_Frame", UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, -0.03425, 0))
     self.Title.Active = true
     self.TitleLabel = text(self.Title, "Title_Label", opts.Name or "Lance", UDim2.new(1, -14, 1, 0), UDim2.fromOffset(7, 0), true)
@@ -516,6 +521,15 @@ function Window:SetOpen(value, immediate)
                 base = {}
                 for _, property in ipairs(properties) do base[property] = object[property] end
                 self._fadeBase[object] = base
+                object.Destroying:Once(function()
+                    self._fadeBase[object] = nil
+                    local tween = Library._fadeTweens[object]
+                    if tween then tween:Cancel(); Library._fadeTweens[object] = nil end
+                end)
+            end
+            for _, property in ipairs(properties) do
+                local rest = object:GetAttribute("Rest" .. property)
+                if rest ~= nil then base[property] = rest end
             end
             if object.Name == "ToggleFill" then base.BackgroundTransparency = object:GetAttribute("RestTransparency") or 0 end
             if object:IsA("UIStroke") then
